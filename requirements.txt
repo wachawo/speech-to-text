@@ -17,7 +17,7 @@ flask-cors>=4.0.0
 werkzeug>=3.1.9
 
 # ASGI server
-uvicorn[standard]>=0.29.0
+uvicorn[standard]>=0.55.0
 gunicorn>=27.0.1
 
 # Audio processing
@@ -27,7 +27,7 @@ pydub>=0.25.1
 openai-whisper>=20231117
 
 # Voice detector that drops Whisper's hallucinations on non-speech (libs/speech_gate.py)
-silero-vad>=6.2
+silero-vad>=6.3
 
 # ML/audio runtime required by libs/stt.py
 # torch/torchaudio are installed in Dockerfile.cpu and Dockerfile.gpu
