@@ -21,20 +21,26 @@ Il progetto si adatta all'uso locale, alla trascrizione in batch e all'esecuzion
 
 ### Modelli
 
-Whisper offre diverse dimensioni di modello. I modelli più grandi sono più accurati e più lenti; quelli più piccoli sono veloci e leggeri.
+Il server gestisce tre tipi di modello. Quali abbia davvero un'istanza in esecuzione, con i loro elenchi esatti di lingue, lo dice `GET /api/models` (oppure `python3 stt_client.py --list`); questa sezione ne è la panoramica.
+
+**Trascrizione** - un solo modello scelto con `STT_BACKEND`, oppure diversi affiancati elencati in `STT_MODELS` (vedi [Più modelli](#più-modelli)).
+
+Whisper (`STT_BACKEND=whisper`, il predefinito) offre diverse dimensioni. I modelli più grandi sono più accurati e più lenti; quelli più piccoli sono veloci e leggeri.
 
 | Model      | Parameters | VRAM    | Languages       | Adatto a                                          |
 | ---------- | ---------- | ------- | --------------- | ------------------------------------------------- |
-| `tiny`     | 39M        | ~1 GB   | multilingual    | bozze rapide su hardware modesto                  |
-| `base`     | 74M        | ~1 GB   | multilingual    | un'impostazione predefinita leggera e versatile   |
-| `small`    | 244M       | ~2 GB   | multilingual    | un buon equilibrio tra accuratezza e velocità     |
-| `medium`   | 769M       | ~5 GB   | multilingual    | maggiore accuratezza quando puoi dedicare memoria |
-| `turbo`    | 809M       | ~6 GB   | multilingual    | accuratezza quasi `large`, molto più veloce       |
-| `large`    | 1550M      | ~10 GB  | multilingual    | qualità migliore, richiede una GPU                |
+| `tiny`     | 39M        | ~1 GB   | 99              | bozze rapide su hardware modesto                  |
+| `base`     | 74M        | ~1 GB   | 99              | un'impostazione predefinita leggera e versatile   |
+| `small`    | 244M       | ~2 GB   | 99              | un buon equilibrio tra accuratezza e velocità     |
+| `medium`   | 769M       | ~5 GB   | 99              | maggiore accuratezza quando puoi dedicare memoria |
+| `turbo`    | 809M       | ~6 GB   | 100             | accuratezza quasi `large`, molto più veloce       |
+| `large`    | 1550M      | ~10 GB  | 100             | qualità migliore, richiede una GPU                |
 
-Le varianti solo inglese (`tiny.en`, `base.en`, `small.en`, `medium.en`) sono un po' più accurate sull'audio in inglese. Il valore predefinito è `turbo`, la scelta più equilibrata per l'inglese su GPU.
+La linea large-v3 (`large`, `turbo`) conosce 100 lingue, gli altri 99; le varianti solo inglese (`tiny.en`, `base.en`, `small.en`, `medium.en`) ne conoscono una e sono un po' più accurate sull'audio in inglese. `turbo` è salvato su disco come `large-v3-turbo.pt`. Senza `WHISPER_MODEL` impostato, il server carica `small.en`; `.env.example` imposta `turbo`, la scelta più equilibrata su una GPU.
 
 faster-whisper (`STT_BACKEND=faster-whisper`) esegue gli stessi checkpoint di Whisper su CTranslate2 e decodifica insieme le richieste concorrenti in un unico batch. Richiede un'immagine costruita con `FASTER_WHISPER=true`: su x86_64 con una build per CUDA 12, oppure altrove con `CTRANSLATE2=source`.
+
+Parakeet (`STT_BACKEND=parakeet`) è `nvidia/parakeet-tdt-0.6b-v3`: 600M parametri, circa 2,4 GB di pesi, 25 lingue europee. Rileva la lingua da solo e non accetta alcun argomento `language`, cosa che `GET /api/models` segnala come `accepts_language: false`. Richiede un'immagine costruita con `PARAKEET=true`.
 
 #### Più modelli
 
@@ -42,12 +48,16 @@ faster-whisper (`STT_BACKEND=faster-whisper`) esegue gli stessi checkpoint di Wh
 
 ```bash
 STT_MODELS=whisper:turbo@2,whisper:small.en@1,parakeet:nvidia/parakeet-tdt-0.6b-v3@1
-STT_DEFAULT_MODEL=turbo    # il modello di una richiesta senza `model`; vuoto significa la prima voce
+STT_DEFAULT_MODEL=turbo    # the model a request without `model` gets; empty means the first entry
 ```
 
-La scelta avviene solo tra i modelli caricati all'avvio: una richiesta non provoca mai un download né un caricamento, e un modello non caricato viene rifiutato con `400`. Ogni modello in elenco occupa memoria finché il server resta attivo, all'incirca `worker x (pool x dimensione del modello)` sommato sull'elenco, più il diarizzatore. `turbo@2,small@1,parakeet@1` su una GPU richiede circa 12 + 2 + 3 = 17 GB per processo. Con gunicorn ogni worker sync gestisce una richiesta alla volta, quindi assegna `@1` a ogni voce e scala con `GUNICORN_WORKERS`. Una voce senza `@pool` riceve `STT_POOL_SIZE`, che fuori da Docker vale 8, quindi scrivi `@N` in modo esplicito. Caricare più modelli grandi richiede più tempo che caricarne uno, quindi aumenta `STT_HEALTH_START_PERIOD` in `.env` (lo `start_period` dell'healthcheck, predefinito `60s`) se il container viene segnato come unhealthy durante l'avvio.
+La scelta avviene solo tra i modelli caricati all'avvio: una richiesta non provoca mai un download né un caricamento, e un modello non caricato viene rifiutato con `400`. Ogni modello in elenco occupa memoria finché il server resta attivo, all'incirca `workers x (pool x model size)` sommato sull'elenco, più il diarizzatore. `turbo@2,small@1,parakeet@1` su una GPU richiede circa 12 + 2 + 3 = 17 GB per processo. Con gunicorn ogni worker sync gestisce una richiesta alla volta, quindi assegna `@1` a ogni voce e scala con `GUNICORN_WORKERS`. Una voce senza `@pool` riceve `STT_POOL_SIZE`, che fuori da Docker vale 8, quindi scrivi `@N` in modo esplicito. Caricare più modelli grandi richiede più tempo che caricarne uno, quindi aumenta `STT_HEALTH_START_PERIOD` in `.env` (lo `start_period` dell'healthcheck, predefinito `60s`) se il container viene segnato come unhealthy durante l'avvio.
 
 Con `STT_MODELS` vuoto, `STT_BACKEND`, `WHISPER_MODEL` e `PARAKEET_MODEL` scelgono l'unico modello come prima e il server carica esattamente ciò che caricava prima; le risposte guadagnano solo dei campi. Quando è impostato, queste variabili non decidono più cosa viene caricato. In Docker, metti `STT_MODELS` e `STT_DEFAULT_MODEL` nel `.env`, non nel blocco `environment:` del compose, che sovrascrive il `.env`. Una voce Parakeet richiede comunque un'immagine costruita con `PARAKEET=true`, e il server si rifiuta di avviarsi con un backend sconosciuto, con gli stessi pesi elencati due volte (`turbo` e `large-v3-turbo`) o con un `STT_DEFAULT_MODEL` che non è nell'elenco. Un modello indicato come percorso di file viene servito con il nome del file senza `.pt`, così il percorso non arriva mai a un client. `STT_DEFAULT_MODEL` può indicare una voce del genere con quel nome o con il percorso esattamente come è scritto in `STT_MODELS`, e le sue lingue sono quelle del checkpoint indicato dal nome del file: `/models/large-v3.pt` conosce ciò che conosce `large-v3`. Due voci che verrebbero servite con lo stesso nome (`/a/model.pt` e `/b/model.pt`), o una voce servita con il nome di un backend (`/models/parakeet.pt`), fermano il server all'avvio.
+
+**Diarizzazione** - `nvidia/Nemotron-3-Diarization`, 100M parametri, circa 400 MB di pesi. Dice chi ha parlato e quando, fino a otto parlanti, e non produce testo in nessuna lingua. Richiede un'immagine costruita con `DIARIZE=true` e `DIARIZE_ENABLED=true` in esecuzione, ed è documentato solo per GPU NVIDIA.
+
+Nessuno di questi tiene conto delle sovrapposizioni: dove due persone parlano insieme, la trascrizione contrassegna l'intervallo invece di separare le voci. Il modello di NVIDIA per questo caso viene distribuito solo come checkpoint NeMo, che non è installabile con la build CUDA di PyTorch di questo progetto.
 
 ### Avvio rapido (Docker)
 
@@ -63,7 +73,25 @@ docker compose -f docker-compose-cpu.yml up --build    # CPU only
 
 Una scheda Pascal come la Tesla P40 usa lo stesso file compose e lo stesso container `stt_server`: CUDA 13 non contiene più kernel per essa, quindi il suo `.env` sceglie una build per CUDA 12.6 e Whisper in fp32 con il blocco Pascal di `.env.example`. Dettagli in [docs/DEPLOY.md](DEPLOY.md).
 
-La build GPU richiede `nvidia-container-toolkit` sull'host. La prima esecuzione scarica il modello Whisper in `./models`. L'esercizio su un server - aggiornamenti, rollback, certificati, dipendenze - è descritto in [docs/DEPLOY.md](DEPLOY.md).
+La build GPU richiede `nvidia-container-toolkit` sull'host, e il file compose richiede la GPU tramite CDI, quindi l'host ha bisogno anche di una specifica CDI. Generala una volta, e di nuovo dopo ogni aggiornamento del driver:
+
+```bash
+sudo nvidia-ctk cdi generate --output=/etc/cdi/nvidia.yaml
+```
+
+L'immagine GPU è costruita sulla base CUDA multi-architettura e funziona su x86_64 e su aarch64, compresa NVIDIA GB10 (DGX Spark).
+
+La diarizzazione e Parakeet sono opzionali e vengono inclusi nell'immagine solo se richiesti. Imposta in `.env` gli interruttori di build e quelli di esecuzione:
+
+```bash
+DIARIZE=true            # build: install the diarization backend
+DIARIZE_ENABLED=true    # run: serve /api/diarize and /api/transcript
+PARAKEET=true           # build: install the Parakeet backend
+STT_BACKEND=parakeet    # run: transcribe with Parakeet instead of Whisper
+FASTER_WHISPER=true     # build: install the faster-whisper backend (x86_64 CUDA 12, or CTRANSLATE2=source)
+```
+
+poi ricostruisci con `docker compose up -d --build`. L'esercizio su un server - aggiornamenti, rollback, certificati, dipendenze - è descritto in [docs/DEPLOY.md](DEPLOY.md). I due errori sono diversi di proposito. Abilitare la diarizzazione su un'immagine costruita senza di essa fa rispondere `503` alle rotte di diarizzazione e continua a trascrivere. Scegliere `STT_BACKEND=parakeet` su un'immagine costruita senza Parakeet ferma il server all'avvio con la dipendenza mancante nel log: un servizio di trascrizione che non può trascrivere non dovrebbe dichiararsi in salute, e ripiegare in silenzio su Whisper servirebbe un modello diverso da quello configurato. La prima esecuzione scarica ogni modello in `./models`: Whisper e, se abilitati, circa 2,4 GB per Parakeet e 400 MB per il diarizzatore.
 
 ### Interfaccia web
 
@@ -172,9 +200,13 @@ curl -X POST localhost:5051/api/diarize -F file=@meeting.wav
 
 Due precisazioni su questi numeri. I turni possono sovrapporsi, perché ogni canale di parlante viene valutato in modo indipendente, quindi due persone che parlano contemporaneamente producono due turni che coprono gli stessi secondi. E le etichette sono posizioni all'interno di questa singola registrazione, ordinate in base a chi ha parlato per primo: non sono identità, e la stessa persona riceve un numero diverso nella richiesta successiva. Dare un nome a un parlante richiede una fase di registrazione vocale che questo servizio non prevede. Vengono distinti al massimo otto parlanti.
 
-Sono disponibili due backend di trascrizione. **Whisper** è quello predefinito e accetta un `language`. **Parakeet** (`nvidia/parakeet-tdt-0.6b-v3`) copre 25 lingue europee, rileva la lingua da solo e quindi non accetta alcun argomento `language`, cosa che `GET /api/models` segnala come `accepts_language: false`. Richiede un'immagine costruita con `PARAKEET=true`. Sceglilo per l'intero server con `STT_BACKEND=parakeet`, oppure caricalo accanto a Whisper tramite `STT_MODELS` e sceglilo per ogni richiesta con `model`. Una richiesta sceglie sempre e solo tra i modelli caricati all'avvio, e ogni modello caricato tiene i propri pesi in ogni worker, quindi la memoria è il numero di worker moltiplicato per la somma dei pool.
+Sono disponibili tre backend di trascrizione. **Whisper** è quello predefinito e accetta un `language`. **Parakeet** (`nvidia/parakeet-tdt-0.6b-v3`) copre 25 lingue europee, rileva la lingua da solo e quindi non accetta alcun argomento `language`, cosa che `GET /api/models` segnala come `accepts_language: false`. Richiede un'immagine costruita con `PARAKEET=true`. Sceglilo per l'intero server con `STT_BACKEND=parakeet`, oppure caricalo accanto a Whisper tramite `STT_MODELS` e sceglilo per ogni richiesta con `model`. Una richiesta sceglie sempre e solo tra i modelli caricati all'avvio, e ogni modello caricato tiene i propri pesi in ogni worker, quindi la memoria è il numero di worker moltiplicato per la somma dei pool - tranne per Parakeet e faster-whisper, i cui pesi vengono caricati una volta per worker qualunque sia il pool.
 
-Nessuno dei due backend tiene conto delle sovrapposizioni. Il modello di NVIDIA che gestisce il parlato sovrapposto viene distribuito solo come checkpoint NeMo, e NeMo vincola una versione di PyTorch diversa da quella della build CUDA di questo progetto, quindi qui non è installabile.
+Parakeet decodifica insieme le richieste concorrenti, come fa faster-whisper: ciò che è in attesa quando la GPU si libera entra nel batch successivo, e una richiesta isolata non aspetta nulla. `@N` su una voce Parakeet è il numero di richieste che possono stare in quel batch, non un numero di copie, quindi `parakeet:nvidia/parakeet-tdt-0.6b-v3@32` tiene una sola copia da 2,4 GB. L'audio più lungo di 30 s viene decodificato da solo. Un batch che esaurisce la memoria della GPU, con l'uno o l'altro backend, viene decodificato in due metà, e così via fino a una singola richiesta, invece di far fallire tutte le richieste che contiene, e Parakeet restituisce la memoria tenuta in cache da PyTorch dopo ogni batch, così che CTranslate2 accanto possa usarla. Ogni frase ottiene esattamente ciò che otterrebbe da sola: su 246 frasi di LibriSpeech, batch da 1, 8 e 32 hanno dato gli stessi token della decodifica precedente al batching. Sulla GB10 un processo serviva 15 frasi brevi al secondo una alla volta e 46-54 con da 16 a 48 richieste in corso, contro le 10 di prima a qualsiasi livello di concorrenza.
+
+**faster-whisper** esegue gli stessi checkpoint di Whisper su CTranslate2 e decodifica insieme le richieste concorrenti: ciò che è in attesa quando la GPU si libera entra nel batch successivo, con un solo passaggio dell'encoder e una sola beam search per tutte, e una richiesta isolata non aspetta nulla. Caricalo con `STT_MODELS=faster-whisper:large-v3@32` e sceglilo con `model=faster-whisper`. Per questo backend `@N` non è un numero di copie: i pesi vengono caricati una volta per processo, e `@N` è il numero di richieste che possono stare insieme nel batch. L'audio più lungo di 30 s viene decodificato da solo, una finestra dopo l'altra. Accetta `language`, `prompt` e `WHISPER_BEAM_SIZE` come Whisper, e `verbose_json` riporta gli stessi campi per segmento, compresi `avg_logprob` e `no_speech_prob`. `FASTER_WHISPER_COMPUTE_TYPE` sceglie la precisione; con un tipo `int8` il risultato di una frase può dipendere da quali altre frasi hanno condiviso il suo batch, perché CTranslate2 quantizza insieme le attivazioni del batch, mentre `float16` e `float32` danno a ogni frase ciò che otterrebbe da sola. Richiede un'immagine costruita con `FASTER_WHISPER=true`. CTranslate2 distribuisce build CUDA solo per x86_64 e CUDA 12, con kernel da sm_53 in su, quindi da PyPI l'immagine deve essere una build x86_64 per CUDA 12 (il gruppo di build arg `CUDA_IMAGE`); altrove, come su una GB10 aarch64 o su una Tesla M40 Maxwell, `CTRANSLATE2=source` lo compila nell'immagine per le architetture indicate in `CTRANSLATE2_CUDA_ARCHES` (vedi [docs/DEPLOY.md](DEPLOY.md)). La build rifiuta un'immagine che non può eseguirlo. Sulla GB10 ha dato lo stesso testo di openai-whisper ma nessun guadagno di velocità, quindi la GB10 resta su openai-whisper. Un server non può caricare uno stesso checkpoint con entrambi i backend Whisper: verrebbero serviti con lo stesso id.
+
+Nessuno dei tre backend tiene conto delle sovrapposizioni. Il modello di NVIDIA che gestisce il parlato sovrapposto viene distribuito solo come checkpoint NeMo, e NeMo vincola una versione di PyTorch diversa da quella della build CUDA di questo progetto, quindi qui non è installabile.
 
 `POST /api/transcript` risponde a **chi ha detto cosa**: esegue la diarizzazione e la trascrizione sullo stesso audio e le unisce in base al tempo. Richiede che la diarizzazione sia abilitata, altrimenti risponde `503`. Accetta gli stessi `model` e `language` di `/api/stt` e indica in `model` il modello che ha trascritto.
 
@@ -233,7 +265,7 @@ Un errore è un singolo `{"type": "error", "error": "<category>", "request_id": 
 
 Una frase termina a una pausa di 0,6 s, dove il diarizzatore sente un parlante passare la parola a un altro (con `diarize`, perché le persone che si rispondono lasciano spesso meno di 0,6 s), oppure nel suo punto più silenzioso una volta superati i 15 s, e viene trascritta da sola con un modello preso in prestito dallo stesso pool degli upload, così un pool occupato ritarda le frasi in tempo reale invece di farle fallire. Con `diarize`, il diarizzatore funziona in modalità streaming e porta con sé una cache dei parlanti da un blocco all'altro, così un parlante mantiene lo stesso numero per tutta la sessione. Il socket esiste quando il server gira sotto uvicorn - `python3 stt_server.py`, il predefinito in Docker, oppure gunicorn con `GUNICORN_WORKER_CLASS=uvicorn_worker.UvicornWorker` che serve `stt_server:asgi_app` - e non con il server di debug di Flask né con i worker sync predefiniti di gunicorn, che non parlano WebSocket.
 
-**Viene restituito solo il testo parlato.** Dove non c'è parlato - un bip, musica, rumore, il tono di libero, persino silenzio digitale - Whisper risponde con i titoli di coda dei video sottotitolati da cui ha imparato (un credito russo "sottotitoli a cura di DimaTorzok", "continua...", "Grazie per la visione."), e lo fa con piena sicurezza: sul corpus di test il suo stesso `no_speech_prob` era 0,00 anche sul silenzio. Per questo ogni endpoint fa passare sull'audio un rilevatore di voce, Silero VAD, e scarta un segmento trascritto che cade per lo più fuori dal parlato rilevato, oltre a qualsiasi segmento che sia un'intera riga di titoli dei sottotitoli. Con Parakeet, i cui segmenti sono singole parole, si conserva una parola che si sovrappone al parlato rilevato o ne dista al massimo 0,3 s. Su un corpus di nove registrazioni senza parlato questo ha eliminato ogni riga del genere mantenendo ogni frase delle registrazioni con parlato. Una registrazione in cui non si dice nulla ora risulta come testo vuoto. Nello stream in tempo reale una frase senza parlato rilevato non viene nemmeno inviata al modello. Il rilevatore gira sulla CPU e aggiunge circa un secondo ogni tre minuti di audio. `SPEECH_GATE=false` ripristina il comportamento precedente.
+**Viene restituito solo il testo parlato.** Dove non c'è parlato - un bip, musica, rumore, il tono di libero, persino silenzio digitale - Whisper risponde con i titoli di coda dei video sottotitolati da cui ha imparato (un credito russo "sottotitoli a cura di DimaTorzok", "continua...", "Grazie per la visione."), e lo fa con piena sicurezza: sul corpus di test il suo stesso `no_speech_prob` era 0,00 anche sul silenzio. Per questo ogni endpoint fa passare sull'audio un rilevatore di voce, Silero VAD, e scarta un segmento trascritto che cade per lo più fuori dal parlato rilevato, oltre a qualsiasi segmento che sia un'intera riga di titoli dei sottotitoli. Con Parakeet, i cui segmenti sono singole parole, si conserva una parola che si sovrappone al parlato rilevato o ne dista al massimo 0,3 s. Su un corpus di nove registrazioni senza parlato questo ha eliminato ogni riga del genere mantenendo ogni frase delle registrazioni con parlato. Una registrazione in cui non si dice nulla ora risulta come testo vuoto. Nello stream in tempo reale una frase senza parlato rilevato non viene nemmeno inviata al modello. Il rilevatore gira sulla CPU e aggiunge circa un secondo ogni tre minuti di audio. Lì le richieste concorrenti non si aspettano a vicenda: ciascuna prende in prestito la propria istanza, fino a una per ogni CPU su cui il processo può girare, a circa 9 MB l'una. `SPEECH_GATE=false` ripristina il comportamento precedente.
 
 Gli upload sono limitati a `MAX_CONTENT_LENGTH_MB` (10 MB per il server da solo, 100 MB nella configurazione Docker); un corpo più grande restituisce `413`.
 
@@ -290,7 +322,7 @@ python3 stt_client.py --model small.en --language en speech.mp3
 python3 stt_client.py --list
 ```
 
-`--model` e `--language` (anche come `--model=NOME`) vengono inviati solo se indicati, altrimenti vale il valore predefinito del server; ogni riga di risultato mostra il modello e la lingua usati dal server. `--list` stampa il modello predefinito e una riga per modello con lo stato, se una richiesta può sceglierlo, il pool e le lingue.
+`--model` e `--language` (anche come `--model=NAME`) vengono inviati solo se indicati, altrimenti vale il valore predefinito del server; ogni riga di risultato mostra il modello e la lingua usati dal server. `--list` stampa il modello predefinito e una riga per modello con lo stato, se una richiesta può sceglierlo, il pool e le lingue.
 
 `--stream` riproduce un file verso `/api/stream` alla velocità del parlato e stampa ogni frase man mano che torna, con `--speakers` per l'attribuzione dei parlanti:
 
@@ -341,7 +373,7 @@ python3 stt_client.py --stream meeting.wav --speakers --model turbo --language r
 | `STT_UID`, `STT_GID`    | (`stt` dell'immagine, 1001) | utente dell'host proprietario di `models/`, `logs/`, `recs/` (Docker) |
 | `HF_HUB_OFFLINE`        | `0`                     | `1` una volta messi in cache i modelli: nessuna richiesta all'hub all'avvio |
 | `CUDA_IMAGE`, `CUBLAS_PACKAGE`, `TORCH_VERSION`, `TORCH_CUDA`, `TORCH_ARCHES` | CUDA 13.0 | build CUDA dell'immagine GPU (compose); una scheda Pascal le imposta tutte e cinque, vedi `.env.example` |
-| `CTRANSLATE2`, `CTRANSLATE2_BUILD_IMAGE`, `CTRANSLATE2_VERSION`, `CTRANSLATE2_CUDA_ARCHES` | `wheel` | `source` compiles CTranslate2 for faster-whisper in the image, for those CUDA architectures (compose); see docs/DEPLOY.md |
+| `CTRANSLATE2`, `CTRANSLATE2_BUILD_IMAGE`, `CTRANSLATE2_VERSION`, `CTRANSLATE2_CUDA_ARCHES` | `wheel` | `source` compila CTranslate2 per faster-whisper nell'immagine, per quelle architetture CUDA (compose); vedi docs/DEPLOY.md |
 | `TZ`                    | `America/New_York`      | fuso orario dei container (compose) |
 | `OMP_NUM_THREADS`, `MKL_NUM_THREADS` | `1`        | thread CPU di torch; 1 è il più veloce per il rilevatore vocale (compose) |
 | `STT_COMMAND`           | `python3 stt_server.py` | riga di comando del container del server, ad es. gunicorn (compose) |

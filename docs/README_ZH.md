@@ -21,20 +21,26 @@
 
 ### 模型
 
-Whisper 提供多种模型尺寸。更大的模型更准确但更慢；更小的模型快速且轻量。
+服务器承载三类模型。某个运行中的实例实际拥有哪些模型，以及它们确切的语言列表，由 `GET /api/models`（或 `python3 stt_client.py --list`）给出；本节只是概览。
+
+**转录** - 用 `STT_BACKEND` 选择一个模型，或在 `STT_MODELS` 中列出多个模型并排加载（见[多个模型](#多个模型)）。
+
+Whisper（`STT_BACKEND=whisper`，默认值）提供多种模型尺寸。更大的模型更准确但更慢；更小的模型快速且轻量。
 
 | 模型       | 参数量     | 显存    | 语言            | 适用场景                                      |
 | ---------- | ---------- | ------- | --------------- | --------------------------------------------- |
-| `tiny`     | 39M        | ~1 GB   | 多语言          | 弱硬件上的快速草稿                            |
-| `base`     | 74M        | ~1 GB   | 多语言          | 轻量的通用默认选项                            |
-| `small`    | 244M       | ~2 GB   | 多语言          | 准确度与速度的良好平衡                        |
-| `medium`   | 769M       | ~5 GB   | 多语言          | 在内存允许时获得更高准确度                    |
-| `turbo`    | 809M       | ~6 GB   | 多语言          | 接近 `large` 的准确度，速度快得多             |
-| `large`    | 1550M      | ~10 GB  | 多语言          | 最佳质量，需要 GPU                            |
+| `tiny`     | 39M        | ~1 GB   | 99              | 弱硬件上的快速草稿                            |
+| `base`     | 74M        | ~1 GB   | 99              | 轻量的通用默认选项                            |
+| `small`    | 244M       | ~2 GB   | 99              | 准确度与速度的良好平衡                        |
+| `medium`   | 769M       | ~5 GB   | 99              | 在内存允许时获得更高准确度                    |
+| `turbo`    | 809M       | ~6 GB   | 100             | 接近 `large` 的准确度，速度快得多             |
+| `large`    | 1550M      | ~10 GB  | 100             | 最佳质量，需要 GPU                            |
 
-仅英语的变体（`tiny.en`、`base.en`、`small.en`、`medium.en`）在英语音频上略微更准确。默认值是 `turbo`，它是 GPU 上英语转录的最佳综合选择。
+large-v3 系列（`large`、`turbo`）支持 100 种语言，其他模型支持 99 种；仅英语的变体（`tiny.en`、`base.en`、`small.en`、`medium.en`）只支持一种语言，在英语音频上略微更准确。`turbo` 在磁盘上存储为 `large-v3-turbo.pt`。未设置 `WHISPER_MODEL` 时，服务器加载 `small.en`；`.env.example` 设置的是 `turbo`，它是 GPU 上最佳的综合选择。
 
 faster-whisper（`STT_BACKEND=faster-whisper`）在 CTranslate2 上运行同样的 Whisper 检查点，并把并发请求合并到一个批次中一起解码。它需要用 `FASTER_WHISPER=true` 构建的镜像：在 x86_64 上使用 CUDA 12 构建，在其他平台上则使用 `CTRANSLATE2=source`。
+
+Parakeet（`STT_BACKEND=parakeet`）即 `nvidia/parakeet-tdt-0.6b-v3`：600M 参数，约 2.4 GB 权重，支持 25 种欧洲语言。它自行检测语言，不接受 `language` 参数，`GET /api/models` 将其报告为 `accepts_language: false`。它需要用 `PARAKEET=true` 构建的镜像。
 
 #### 多个模型
 
@@ -42,12 +48,16 @@ faster-whisper（`STT_BACKEND=faster-whisper`）在 CTranslate2 上运行同样�
 
 ```bash
 STT_MODELS=whisper:turbo@2,whisper:small.en@1,parakeet:nvidia/parakeet-tdt-0.6b-v3@1
-STT_DEFAULT_MODEL=turbo    # 不带 `model` 的请求所用的模型；为空表示第一个条目
+STT_DEFAULT_MODEL=turbo    # the model a request without `model` gets; empty means the first entry
 ```
 
-只能在启动时加载的模型中选择：请求从不会触发下载或加载，未加载的模型会以 `400` 拒绝。列表中的每个模型在服务器运行期间都会占用内存，大致为 `worker 数 x（池大小 x 模型大小）` 在整个列表上的总和，再加上说话人分离器。在 GPU 上，`turbo@2,small@1,parakeet@1` 每个进程约占 12 + 2 + 3 = 17 GB。在 gunicorn 下，每个 sync worker 一次只处理一个请求，因此请给每个条目设 `@1`，并通过 `GUNICORN_WORKERS` 扩展。没有 `@pool` 的条目使用 `STT_POOL_SIZE`，在 Docker 之外它是 8，因此请显式写出 `@N`。加载多个大模型比加载一个更慢，如果容器在启动期间被标记为 unhealthy，请调大 `.env` 中的 `STT_HEALTH_START_PERIOD`（healthcheck 的 `start_period`，默认 `60s`）。
+只能在启动时加载的模型中选择：请求从不会触发下载或加载，未加载的模型会以 `400` 拒绝。列表中的每个模型在服务器运行期间都会占用内存，大致为 `workers x (pool x model size)` 在整个列表上的总和，再加上说话人分离器。在 GPU 上，`turbo@2,small@1,parakeet@1` 每个进程约占 12 + 2 + 3 = 17 GB。在 gunicorn 下，每个 sync worker 一次只处理一个请求，因此请给每个条目设 `@1`，并通过 `GUNICORN_WORKERS` 扩展。没有 `@pool` 的条目使用 `STT_POOL_SIZE`，在 Docker 之外它是 8，因此请显式写出 `@N`。加载多个大模型比加载一个更慢，如果容器在启动期间被标记为 unhealthy，请调大 `.env` 中的 `STT_HEALTH_START_PERIOD`（healthcheck 的 `start_period`，默认 `60s`）。
 
 `STT_MODELS` 为空时，`STT_BACKEND`、`WHISPER_MODEL` 和 `PARAKEET_MODEL` 像以前一样选择唯一的模型，服务器加载的内容与以前完全相同；响应只是多了一些字段。设置之后，这些变量不再决定加载什么。在 Docker 中，请把 `STT_MODELS` 和 `STT_DEFAULT_MODEL` 写进 `.env`，而不是 compose 的 `environment:` 块，后者会覆盖 `.env`。Parakeet 条目仍然需要用 `PARAKEET=true` 构建的镜像；遇到未知后端、同一权重被列出两次（`turbo` 和 `large-v3-turbo`）或不在列表中的 `STT_DEFAULT_MODEL` 时，服务器会拒绝启动。以文件路径给出的模型以去掉 `.pt` 的文件名对外提供，因此路径永远不会传到客户端。`STT_DEFAULT_MODEL` 可以用这个名称，也可以用与 `STT_MODELS` 中写法完全一致的路径来指定这样的条目；它的语言就是文件名所指检查点的语言：`/models/large-v3.pt` 支持的语言与 `large-v3` 相同。两个会以同一名称提供的条目（`/a/model.pt` 和 `/b/model.pt`），或会以后端名称提供的条目（`/models/parakeet.pt`），都会让服务器在启动时停止。
+
+**说话人分离** - `nvidia/Nemotron-3-Diarization`，100M 参数，约 400 MB 权重。它回答最多八个说话人中谁在什么时候说话，不产生任何语言的文本。它需要用 `DIARIZE=true` 构建的镜像，并在运行时设置 `DIARIZE_ENABLED=true`；其文档只针对 NVIDIA GPU。
+
+这些模型都不支持重叠语音：两个人同时说话时，转录结果会标记出这段时间，而不会把声音分开。NVIDIA 为此推出的模型只以 NeMo checkpoint 的形式发布，无法与本项目基于 CUDA 构建的 PyTorch 一起安装。
 
 ### 快速开始（Docker）
 
@@ -63,7 +73,25 @@ docker compose -f docker-compose-cpu.yml up --build    # CPU only
 
 Tesla P40 等 Pascal 显卡使用同一个 compose 文件和同一个 `stt_server` 容器：CUDA 13 已不再包含它的内核，因此在 `.env` 中写入 `.env.example` 里的 Pascal 配置块，选择 CUDA 12.6 构建和 fp32 的 Whisper。详见 [docs/DEPLOY.md](DEPLOY.md)。
 
-GPU 构建需要主机上安装 `nvidia-container-toolkit`。首次运行会将 Whisper 模型下载到 `./models`。在服务器上运行（更新、回滚、证书、依赖）的说明见 [docs/DEPLOY.md](DEPLOY.md)。
+GPU 构建需要主机上安装 `nvidia-container-toolkit`，而 compose 文件通过 CDI 请求 GPU，因此主机还需要一份 CDI 规范。生成一次，并在每次驱动更新后重新生成：
+
+```bash
+sudo nvidia-ctk cdi generate --output=/etc/cdi/nvidia.yaml
+```
+
+GPU 镜像基于多架构的 CUDA 基础镜像构建，可在 x86_64 和 aarch64 上运行，包括 NVIDIA GB10（DGX Spark）。
+
+说话人分离和 Parakeet 是可选的，只有在需要时才会构建进镜像。在 `.env` 中设置构建开关和运行时开关：
+
+```bash
+DIARIZE=true            # build: install the diarization backend
+DIARIZE_ENABLED=true    # run: serve /api/diarize and /api/transcript
+PARAKEET=true           # build: install the Parakeet backend
+STT_BACKEND=parakeet    # run: transcribe with Parakeet instead of Whisper
+FASTER_WHISPER=true     # build: install the faster-whisper backend (x86_64 CUDA 12, or CTRANSLATE2=source)
+```
+
+然后用 `docker compose up -d --build` 重新构建。在服务器上运行（更新、回滚、证书、依赖）的说明见 [docs/DEPLOY.md](DEPLOY.md)。这两种失败方式有意设计得不同。在未包含说话人分离的镜像上启用它，说话人分离相关路由会返回 `503`，转录照常进行。在未包含 Parakeet 的镜像上选择 `STT_BACKEND=parakeet`，服务器会在启动时停止，并在日志中给出缺失的依赖：一个无法转录的转录服务不应报告自己健康，而悄悄回退到 Whisper 则会提供一个与配置不同的模型。首次运行会把每个模型下载到 `./models`：Whisper，以及在启用时约 2.4 GB 的 Parakeet 和 400 MB 的说话人分离器。
 
 ### Web 界面
 
@@ -151,7 +179,7 @@ curl -H 'Authorization: Bearer <token>' localhost:5051/api/models
 }
 ```
 
-`id` 是请求作为 `model` 传入的值，并且恰好有一行的 `default` 为 `true`：它的 id 就是 `default_model`，它的后端就是顶层的 `default`。`pool_size` 和 `available` 描述该模型的池。当实例已加载到该模型的池中时（无论空闲还是忙碌），`status` 为 `loaded`；当权重已在磁盘上但尚未加载任何内容时为 `installed`；其他情况为 `absent`。已配置但未安装的后端只报告 `absent`，原因写入日志。`accepts_language` 表示 `?language=` 对该后端是否有意义。说话人分离器报告的语言为 `null` 而不是空列表，因为它不产生任何语言的文本。
+`id` 是请求作为 `model` 传入的值，并且恰好有一行带有 `default: true`：它的 id 就是 `default_model`，它的后端就是顶层的 `default`。`pool_size` 和 `available` 描述该模型的池。当实例已加载到该模型的池中时（无论空闲还是忙碌），`status` 为 `loaded`；当权重已在磁盘上但尚未加载任何内容时为 `installed`；其他情况为 `absent`。已配置但未安装的后端只报告 `absent`，原因写入日志。`accepts_language` 表示 `?language=` 对该后端是否有意义。说话人分离器报告的语言为 `null` 而不是空列表，因为它不产生任何语言的文本。
 
 命令行客户端读取的是同一个接口：
 
@@ -172,9 +200,13 @@ curl -X POST localhost:5051/api/diarize -F file=@meeting.wav
 
 关于这些数字有两点说明。时间区间可能重叠，因为每个说话人通道都是单独评分的，所以两个人同时说话会产生覆盖相同秒数的两个区间。而这些编号只是这一次录音中的位置，按谁先开口排序：它们不是身份标识，同一个人在下一次请求中会得到不同的编号。要给说话人命名，需要一个本服务所不具备的声纹注册步骤。最多可区分八个说话人。
 
-有两种转录后端可用。**Whisper** 是默认后端，接受 `language`。**Parakeet**（`nvidia/parakeet-tdt-0.6b-v3`）支持 25 种欧洲语言，会自行检测语言，因此完全不接受 `language` 参数，`GET /api/models` 将其报告为 `accepts_language: false`。它需要用 `PARAKEET=true` 构建的镜像。可以用 `STT_BACKEND=parakeet` 为整个服务器选择它，也可以通过 `STT_MODELS` 把它与 Whisper 一起加载，并在每个请求中用 `model` 选择。请求只能在启动时加载的模型中选择，而每个已加载的模型都在每个 worker 中保留自己的权重，因此内存等于 worker 数乘以各池之和。
+有三种转录后端可用。**Whisper** 是默认后端，接受 `language`。**Parakeet**（`nvidia/parakeet-tdt-0.6b-v3`）支持 25 种欧洲语言，会自行检测语言，因此完全不接受 `language` 参数，`GET /api/models` 将其报告为 `accepts_language: false`。它需要用 `PARAKEET=true` 构建的镜像。可以用 `STT_BACKEND=parakeet` 为整个服务器选择它，也可以通过 `STT_MODELS` 把它与 Whisper 一起加载，并在每个请求中用 `model` 选择。请求只能在启动时加载的模型中选择，而每个已加载的模型都在每个 worker 中保留自己的权重，因此内存等于 worker 数乘以各池之和 - Parakeet 和 faster-whisper 除外，无论池有多大，它们的权重在每个 worker 中只加载一次。
 
-两个后端都不支持重叠语音。NVIDIA 支持重叠语音的模型只以 NeMo checkpoint 的形式发布，而 NeMo 锁定的 PyTorch 版本与本项目的 CUDA 构建不同，因此无法在这里安装。
+Parakeet 与 faster-whisper 一样会把并发请求合并解码：GPU 空闲时所有正在等待的请求都会进入下一个批次，而单独的请求无需等待任何东西。Parakeet 条目上的 `@N` 表示该批次中最多可以有多少个请求，而不是副本数，因此 `parakeet:nvidia/parakeet-tdt-0.6b-v3@32` 只占用一份 2.4 GB 的副本。长于 30 秒的音频单独解码。无论哪个后端，耗尽 GPU 内存的批次都会被对半拆分解码，直至单个请求，而不是让批次中的每个请求都失败；Parakeet 还会在每个批次之后归还 PyTorch 缓存的内存，以便旁边的 CTranslate2 可以使用。每个语句得到的结果都与它单独解码时完全相同：在 246 个 LibriSpeech 语句上，批次大小为 1、8 和 32 时得到的 token 与引入批处理之前的解码相同。在 GB10 上，一个进程逐个处理时每秒处理 15 个短语句，同时有 16 到 48 个请求在处理时每秒处理 46-54 个，而之前无论并发多少都是每秒 10 个。
+
+**faster-whisper** 在 CTranslate2 上运行同样的 Whisper 检查点，并把并发请求合并解码：GPU 空闲时所有正在等待的请求都会进入下一个批次，它们共用一次编码器前向计算和一次束搜索，而单独的请求无需等待任何东西。用 `STT_MODELS=faster-whisper:large-v3@32` 加载它，并用 `model=faster-whisper` 选择它。对这个后端而言，`@N` 不是副本数：权重在每个进程中只加载一次，`@N` 表示批次中同时最多可以有多少个请求。长于 30 秒的音频单独解码，一个窗口接一个窗口。它像 Whisper 一样接受 `language`、`prompt` 和 `WHISPER_BEAM_SIZE`，`verbose_json` 也带有相同的逐片段字段，包括 `avg_logprob` 和 `no_speech_prob`。`FASTER_WHISPER_COMPUTE_TYPE` 选择精度；使用 `int8` 类的类型时，一个语句的结果可能取决于与它同批的其他语句，因为 CTranslate2 会把整个批次的激活值一起量化，而 `float16` 和 `float32` 让每个语句得到与单独解码时相同的结果。它需要用 `FASTER_WHISPER=true` 构建的镜像。CTranslate2 只发布 x86_64 和 CUDA 12 的 CUDA 构建，内核从 sm_53 起，因此从 PyPI 安装时，镜像必须是 x86_64 的 CUDA 12 构建（`CUDA_IMAGE` 那一组构建参数）；在其他平台上，例如 aarch64 的 GB10 或 Maxwell 架构的 Tesla M40，`CTRANSLATE2=source` 会在镜像中为 `CTRANSLATE2_CUDA_ARCHES` 中的架构编译它（见 [docs/DEPLOY.md](DEPLOY.md)）。构建会拒绝无法运行它的镜像。在 GB10 上它给出的文本与 openai-whisper 相同，但没有提速，因此 GB10 继续使用 openai-whisper。一个服务器不能在两个 Whisper 后端下加载同一个检查点：二者会以同一个 id 提供。
+
+三个后端都不支持重叠语音。NVIDIA 支持重叠语音的模型只以 NeMo checkpoint 的形式发布，而 NeMo 锁定的 PyTorch 版本与本项目的 CUDA 构建不同，因此无法在这里安装。
 
 `POST /api/transcript` 回答的是**谁说了什么**：它对同一段音频同时运行说话人分离和转录，并按时间将二者连接起来。它需要启用说话人分离，否则返回 `503`。它接受与 `/api/stt` 相同的 `model` 和 `language`，并在 `model` 中给出执行转录的模型。
 
@@ -233,7 +265,7 @@ curl localhost:5051/api/jobs/1f0c3a9e7d2b4c85
 
 一个语句在出现 0.6 秒的停顿时结束，或在说话人分离器听到一个说话人把话交给另一个说话人时结束（需启用 `diarize`，因为互相应答的人之间的停顿往往不到 0.6 秒），或者在持续超过 15 秒后于其最安静的时刻切分；每个语句单独转录，所用模型从与上传请求相同的池中借用，因此池繁忙时实时语句只会被延迟，而不会失败。启用 `diarize` 时，说话人分离器以流式模式运行，并在各个音频块之间延续说话人缓存，因此同一说话人在整个会话中保持同一个编号。当服务器在 uvicorn 下运行时，该套接字才存在：包括 `python3 stt_server.py`（即 Docker 的默认方式），以及通过 `GUNICORN_WORKER_CLASS=uvicorn_worker.UvicornWorker` 提供 `stt_server:asgi_app` 的 gunicorn；Flask 调试服务器和 gunicorn 默认的 sync 工作进程下则没有该套接字，因为它们不支持 WebSocket。
 
-**只返回真正说出的文本。** 在没有语音的地方，比如提示音、音乐、噪声、回铃音，甚至数字静音，Whisper 会用它学习过的带字幕视频的片尾署名来作答（一条俄语署名"字幕制作：DimaTorzok"、"未完待续..."、"感谢观看。"），而且十分笃定：在测试语料上，即便是静音，它自己的 `no_speech_prob` 也是 0.00。因此，每个接口都会用语音检测器 Silero VAD 扫描音频，丢弃大部分落在检测到的语音之外的转录片段，以及任何整段都是字幕署名行的片段。对于片段为单个词的 Parakeet，与检测到的语音重叠或与之相距不超过 0.3 秒的词会被保留。在一个由九段无语音录音组成的语料上，这一做法去除了所有此类行，同时保留了语音录音中的每一个语句。没有任何人说话的录音现在会得到空文本。在实时流中，未检测到语音的语句甚至不会被送入模型。检测器在 CPU 上运行，每三分钟音频大约增加一秒。`SPEECH_GATE=false` 可恢复旧的行为。
+**只返回真正说出的文本。** 在没有语音的地方，比如提示音、音乐、噪声、回铃音，甚至数字静音，Whisper 会用它学习过的带字幕视频的片尾署名来作答（一条俄语署名"字幕制作：DimaTorzok"、"未完待续..."、"感谢观看。"），而且十分笃定：在测试语料上，即便是静音，它自己的 `no_speech_prob` 也是 0.00。因此，每个接口都会用语音检测器 Silero VAD 扫描音频，丢弃大部分落在检测到的语音之外的转录片段，以及任何整段都是字幕署名行的片段。对于片段为单个词的 Parakeet，与检测到的语音重叠或与之相距不超过 0.3 秒的词会被保留。在一个由九段无语音录音组成的语料上，这一做法去除了所有此类行，同时保留了语音录音中的每一个语句。没有任何人说话的录音现在会得到空文本。在实时流中，未检测到语音的语句甚至不会被送入模型。检测器在 CPU 上运行，每三分钟音频大约增加一秒。并发请求在这里不会互相等待：每个请求借用自己的实例，最多与进程可运行的 CPU 数相同，每个约 9 MB。`SPEECH_GATE=false` 可恢复旧的行为。
 
 上传大小上限为 `MAX_CONTENT_LENGTH_MB`（直接运行服务器时为 10 MB，Docker 部署中为 100 MB）；更大的请求体返回 `413`。
 
@@ -341,7 +373,7 @@ python3 stt_client.py --stream meeting.wav --speakers --model turbo --language r
 | `STT_UID`, `STT_GID`    | （镜像中的 `stt`，1001） | 拥有 `models/`、`logs/`、`recs/` 的主机用户（Docker） |
 | `HF_HUB_OFFLINE`        | `0`                     | 模型缓存完成后设为 `1`：启动时不再请求 hub          |
 | `CUDA_IMAGE`, `CUBLAS_PACKAGE`, `TORCH_VERSION`, `TORCH_CUDA`, `TORCH_ARCHES` | CUDA 13.0 | GPU 镜像的 CUDA 构建（compose）；Pascal 显卡需设置全部五项，见 `.env.example` |
-| `CTRANSLATE2`, `CTRANSLATE2_BUILD_IMAGE`, `CTRANSLATE2_VERSION`, `CTRANSLATE2_CUDA_ARCHES` | `wheel` | `source` compiles CTranslate2 for faster-whisper in the image, for those CUDA architectures (compose); see docs/DEPLOY.md |
+| `CTRANSLATE2`, `CTRANSLATE2_BUILD_IMAGE`, `CTRANSLATE2_VERSION`, `CTRANSLATE2_CUDA_ARCHES` | `wheel` | `source` 会在镜像中为这些 CUDA 架构编译 faster-whisper 所用的 CTranslate2（compose）；见 docs/DEPLOY.md |
 | `TZ`                    | `America/New_York`      | 容器的时区（compose） |
 | `OMP_NUM_THREADS`, `MKL_NUM_THREADS` | `1`        | torch 的 CPU 线程数；对语音检测器 1 最快（compose） |
 | `STT_COMMAND`           | `python3 stt_server.py` | 服务器容器的命令行，例如 gunicorn（compose） |
