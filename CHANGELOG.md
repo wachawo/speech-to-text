@@ -28,6 +28,11 @@
   - Models had no Parakeet or diarization paragraphs and named the wrong default model;
   - Quick start had no build switches, CDI spec or GB10 notes;
   - HTTP API still counted two backends.
+- **faster-whisper runs on CTranslate2 4.9.2.** The version moves in `constraints.txt`, the
+  Dockerfile and compose defaults of `CTRANSLATE2_VERSION` and `.env.example` together, so a
+  `CTRANSLATE2=source` build compiles the release the pin installs. Dependabot no longer
+  proposes CTranslate2 alone: a bump that moved only `constraints.txt` broke every source
+  build while CI stayed green.
 
 #### Security
 - **`STT_DEBUG=true` no longer starts the Werkzeug debugger.** The server's own error
