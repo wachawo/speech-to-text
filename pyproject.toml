@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name            = "speech-to-text"
 version         = "0.1.1"
-description     = "Self-hosted Whisper transcription server with a pooled model backend, a token-authenticated HTTP API and a CLI client."
+description     = "Self-hosted transcription server for Whisper, faster-whisper and NVIDIA Parakeet, with speaker diarization, an OpenAI-compatible HTTP API and a CLI client."
 readme          = "README.md"
 license         = "MIT"
 license-files   = ["LICENSE"]
@@ -13,7 +13,7 @@ requires-python = ">=3.11"
 authors = [
     { name = "wachawo" },
 ]
-keywords = ["stt", "speech-to-text", "transcription", "whisper", "asr", "diarization"]
+keywords = ["stt", "speech-to-text", "transcription", "whisper", "faster-whisper", "parakeet", "asr", "diarization"]
 classifiers = [
     "Development Status :: 4 - Beta",
     "Environment :: Web Environment",
