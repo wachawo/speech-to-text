@@ -18,7 +18,7 @@ ARG CUDA_IMAGE=nvidia/cuda:13.0.3-cudnn-runtime-ubuntu24.04
 # stage only when it is selected; the legacy builder builds every stage.
 ARG CTRANSLATE2=wheel
 ARG CTRANSLATE2_BUILD_IMAGE=nvidia/cuda:13.0.3-devel-ubuntu24.04
-ARG CTRANSLATE2_VERSION=4.9.0
+ARG CTRANSLATE2_VERSION=4.9.2
 ARG CTRANSLATE2_CUDA_ARCHES=121
 ARG FASTER_WHISPER=false
 
