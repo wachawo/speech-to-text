@@ -80,7 +80,7 @@ faster-whisper = [
     "soundfile>=0.12.1",
 ]
 dev = [
-    "black>=26.10.1,<27",
+    "black>=26.12.0,<27",
     "ruff>=0.17.6",
     "pre-commit>=4.7.0",
     "mypy>=2.4.1,<3",
