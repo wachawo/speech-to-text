@@ -21,6 +21,12 @@ updates:
       # accepts mpmath 1.4.
       - dependency-name: "mpmath"
         versions: [">=1.4"]
+      # CTranslate2's version is named in constraints.txt, the Dockerfile's
+      # CTRANSLATE2_VERSION, its docker-compose.yml default and .env.example,
+      # and a CTRANSLATE2=source build refuses to start when they differ. A
+      # bump that moves constraints.txt alone breaks every source build while
+      # CI stays green, since CI does not build the GPU image.
+      - dependency-name: "ctranslate2"
   - package-ecosystem: github-actions
     directory: "/"
     schedule:
