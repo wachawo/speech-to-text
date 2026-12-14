@@ -21,20 +21,26 @@ Das Projekt eignet sich für die lokale Nutzung, für die Stapeltranskription un
 
 ### Modelle
 
-Whisper liefert mehrere Modellgrößen. Größere Modelle sind genauer und langsamer; kleinere sind schnell und leichtgewichtig.
+Der Server führt drei Arten von Modellen. Welche davon eine laufende Instanz tatsächlich hat, samt ihren genauen Sprachlisten, beantwortet `GET /api/models` (oder `python3 stt_client.py --list`); dieser Abschnitt gibt den Überblick.
+
+**Transkription** - ein mit `STT_BACKEND` gewähltes Modell oder mehrere nebeneinander, aufgeführt in `STT_MODELS` (siehe [Mehrere Modelle](#mehrere-modelle)).
+
+Whisper (`STT_BACKEND=whisper`, der Standard) gibt es in mehreren Größen. Größere Modelle sind genauer und langsamer; kleinere sind schnell und leichtgewichtig.
 
 | Model      | Parameters | VRAM    | Languages       | Good for                                      |
 | ---------- | ---------- | ------- | --------------- | --------------------------------------------- |
-| `tiny`     | 39M        | ~1 GB   | mehrsprachig    | schnelle Entwürfe auf schwacher Hardware      |
-| `base`     | 74M        | ~1 GB   | mehrsprachig    | ein leichter Allzweck-Standard                |
-| `small`    | 244M       | ~2 GB   | mehrsprachig    | eine gute Balance aus Genauigkeit und Tempo   |
-| `medium`   | 769M       | ~5 GB   | mehrsprachig    | höhere Genauigkeit, wenn Speicher verfügbar ist |
-| `turbo`    | 809M       | ~6 GB   | mehrsprachig    | nahezu `large`-Genauigkeit, deutlich schneller |
-| `large`    | 1550M      | ~10 GB  | mehrsprachig    | beste Qualität, benötigt eine GPU             |
+| `tiny`     | 39M        | ~1 GB   | 99              | schnelle Entwürfe auf schwacher Hardware      |
+| `base`     | 74M        | ~1 GB   | 99              | ein leichter Allzweck-Standard                |
+| `small`    | 244M       | ~2 GB   | 99              | eine gute Balance aus Genauigkeit und Tempo   |
+| `medium`   | 769M       | ~5 GB   | 99              | höhere Genauigkeit, wenn Speicher verfügbar ist |
+| `turbo`    | 809M       | ~6 GB   | 100             | nahezu `large`-Genauigkeit, deutlich schneller |
+| `large`    | 1550M      | ~10 GB  | 100             | beste Qualität, benötigt eine GPU             |
 
-Die rein englischen Varianten (`tiny.en`, `base.en`, `small.en`, `medium.en`) sind bei englischem Audio etwas genauer. Der Standard ist `turbo`, die beste Allround-Wahl für Englisch auf einer GPU.
+Die large-v3-Linie (`large`, `turbo`) kennt 100 Sprachen, die übrigen 99; die rein englischen Varianten (`tiny.en`, `base.en`, `small.en`, `medium.en`) kennen eine und sind bei englischem Audio etwas genauer. `turbo` liegt auf der Platte als `large-v3-turbo.pt`. Ist `WHISPER_MODEL` nicht gesetzt, lädt der Server `small.en`; `.env.example` setzt `turbo`, die beste Allround-Wahl auf einer GPU.
 
 faster-whisper (`STT_BACKEND=faster-whisper`) führt dieselben Whisper-Checkpoints auf CTranslate2 aus und dekodiert gleichzeitige Anfragen gemeinsam in einem Batch. Es braucht ein mit `FASTER_WHISPER=true` gebautes Image: auf x86_64 mit einem Build für CUDA 12 oder überall sonst mit `CTRANSLATE2=source`.
+
+Parakeet (`STT_BACKEND=parakeet`) ist `nvidia/parakeet-tdt-0.6b-v3`: 600M Parameter, etwa 2,4 GB Gewichte, 25 europäische Sprachen. Es erkennt die Sprache selbst und nimmt kein `language`-Argument an, was `GET /api/models` als `accepts_language: false` meldet. Es braucht ein mit `PARAKEET=true` gebautes Image.
 
 #### Mehrere Modelle
 
@@ -42,12 +48,16 @@ faster-whisper (`STT_BACKEND=faster-whisper`) führt dieselben Whisper-Checkpoin
 
 ```bash
 STT_MODELS=whisper:turbo@2,whisper:small.en@1,parakeet:nvidia/parakeet-tdt-0.6b-v3@1
-STT_DEFAULT_MODEL=turbo    # Modell für Anfragen ohne `model`; leer bedeutet der erste Eintrag
+STT_DEFAULT_MODEL=turbo    # the model a request without `model` gets; empty means the first entry
 ```
 
-Gewählt wird nur unter den Modellen, die beim Start geladen wurden: Eine Anfrage löst nie einen Download oder ein Laden aus, und ein nicht geladenes Modell wird mit `400` abgelehnt. Jedes aufgeführte Modell belegt Speicher, solange der Server läuft, grob `Worker x (Pool x Modellgröße)` über die Liste summiert, dazu der Diarisierer. `turbo@2,small@1,parakeet@1` braucht auf einer GPU etwa 12 + 2 + 3 = 17 GB pro Prozess. Unter gunicorn bearbeitet jeder sync-Worker eine Anfrage nach der anderen; geben Sie daher jedem Eintrag `@1` und skalieren Sie über `GUNICORN_WORKERS`. Ein Eintrag ohne `@pool` erhält `STT_POOL_SIZE`, außerhalb von Docker also 8; schreiben Sie `@N` deshalb ausdrücklich. Mehrere große Modelle laden länger als eines; erhöhen Sie `STT_HEALTH_START_PERIOD` in der `.env` (die `start_period` des Healthchecks, Standard `60s`), falls der Container beim Start als unhealthy markiert wird.
+Gewählt wird nur unter den Modellen, die beim Start geladen wurden: Eine Anfrage löst nie einen Download oder ein Laden aus, und ein nicht geladenes Modell wird mit `400` abgelehnt. Jedes aufgeführte Modell belegt Speicher, solange der Server läuft, grob `workers x (pool x model size)` über die Liste summiert, dazu der Diarisierer. `turbo@2,small@1,parakeet@1` braucht auf einer GPU etwa 12 + 2 + 3 = 17 GB pro Prozess. Unter gunicorn bearbeitet jeder sync-Worker eine Anfrage nach der anderen; geben Sie daher jedem Eintrag `@1` und skalieren Sie über `GUNICORN_WORKERS`. Ein Eintrag ohne `@pool` erhält `STT_POOL_SIZE`, außerhalb von Docker also 8; schreiben Sie `@N` deshalb ausdrücklich. Mehrere große Modelle laden länger als eines; erhöhen Sie `STT_HEALTH_START_PERIOD` in der `.env` (die `start_period` des Healthchecks, Standard `60s`), falls der Container beim Start als unhealthy markiert wird.
 
 Ist `STT_MODELS` leer, wählen `STT_BACKEND`, `WHISPER_MODEL` und `PARAKEET_MODEL` wie bisher das eine Modell, und der Server lädt genau das, was er bisher geladen hat; die Antworten erhalten nur neue Felder. Ist es gesetzt, bestimmen diese Variablen nicht mehr, was geladen wird. Unter Docker gehören `STT_MODELS` und `STT_DEFAULT_MODEL` in die `.env`, nicht in den `environment:`-Block der Compose-Datei, der die `.env` überschreibt. Ein Parakeet-Eintrag braucht weiterhin ein mit `PARAKEET=true` gebautes Image, und der Server startet nicht bei einem unbekannten Backend, bei denselben Gewichten in zwei Einträgen (`turbo` und `large-v3-turbo`) oder bei einem `STT_DEFAULT_MODEL`, das nicht in der Liste steht. Ein als Dateipfad angegebenes Modell wird unter seinem Dateinamen ohne `.pt` angeboten, sodass der Pfad nie bei einem Client ankommt. `STT_DEFAULT_MODEL` darf einen solchen Eintrag mit diesem Namen oder mit dem Pfad genau so nennen, wie er in `STT_MODELS` steht, und seine Sprachen sind die des Checkpoints, den der Dateiname nennt: `/models/large-v3.pt` kennt, was `large-v3` kennt. Zwei Einträge, die unter demselben Namen bereitgestellt würden (`/a/model.pt` und `/b/model.pt`), oder ein Eintrag, der unter einem Backend-Namen bereitgestellt würde (`/models/parakeet.pt`), stoppen den Server beim Start.
+
+**Diarisierung** - `nvidia/Nemotron-3-Diarization`, 100M Parameter, etwa 400 MB Gewichte. Sie beantwortet, wer wann gesprochen hat, für bis zu acht Sprecher und erzeugt in keiner Sprache Text. Sie braucht ein mit `DIARIZE=true` gebautes Image und zur Laufzeit `DIARIZE_ENABLED=true` und ist nur für NVIDIA-GPUs dokumentiert.
+
+Keines dieser Modelle ist auf überlappende Sprache ausgelegt: Wo zwei Personen gleichzeitig sprechen, markiert die Transkription den Abschnitt, statt die Stimmen zu trennen. NVIDIAs Modell dafür wird nur als NeMo-Checkpoint ausgeliefert, der sich mit dem CUDA-Build von PyTorch dieses Projekts nicht installieren lässt.
 
 ### Schnellstart (Docker)
 
@@ -63,7 +73,25 @@ docker compose -f docker-compose-cpu.yml up --build    # CPU only
 
 Eine Pascal-Karte wie die Tesla P40 nutzt dieselbe Compose-Datei und denselben Container `stt_server`: CUDA 13 enthält keine Kernel mehr für sie, daher wählt ihre `.env` mit dem Pascal-Block aus `.env.example` einen Build für CUDA 12.6 und Whisper in fp32. Details in [docs/DEPLOY.md](DEPLOY.md).
 
-Der GPU-Build benötigt `nvidia-container-toolkit` auf dem Host. Beim ersten Lauf wird das Whisper-Modell nach `./models` heruntergeladen. Den Betrieb auf einem Server - Updates, Rollbacks, Zertifikate, Abhängigkeiten - behandelt [docs/DEPLOY.md](DEPLOY.md).
+Der GPU-Build benötigt `nvidia-container-toolkit` auf dem Host, und die Compose-Datei fordert die GPU über CDI an, daher braucht der Host außerdem eine CDI-Spezifikation. Erzeugen Sie sie einmal und erneut nach jedem Treiber-Update:
+
+```bash
+sudo nvidia-ctk cdi generate --output=/etc/cdi/nvidia.yaml
+```
+
+Das GPU-Image baut auf dem Multi-Architektur-Basisimage von CUDA auf und läuft auf x86_64 und auf aarch64, einschließlich NVIDIA GB10 (DGX Spark).
+
+Diarisierung und Parakeet sind optional und werden nur auf Wunsch in das Image eingebaut. Setzen Sie die Build-Schalter und die Laufzeit-Schalter in der `.env`:
+
+```bash
+DIARIZE=true            # build: install the diarization backend
+DIARIZE_ENABLED=true    # run: serve /api/diarize and /api/transcript
+PARAKEET=true           # build: install the Parakeet backend
+STT_BACKEND=parakeet    # run: transcribe with Parakeet instead of Whisper
+FASTER_WHISPER=true     # build: install the faster-whisper backend (x86_64 CUDA 12, or CTRANSLATE2=source)
+```
+
+Bauen Sie dann mit `docker compose up -d --build` neu. Den Betrieb auf einem Server - Updates, Rollbacks, Zertifikate, Abhängigkeiten - behandelt [docs/DEPLOY.md](DEPLOY.md). Die beiden Fehlerfälle unterscheiden sich mit Absicht. Wird die Diarisierung auf einem ohne sie gebauten Image eingeschaltet, antworten die Diarisierungsrouten mit `503`, und die Transkription läuft weiter. Wird `STT_BACKEND=parakeet` auf einem ohne Parakeet gebauten Image gewählt, stoppt der Server beim Start mit der fehlenden Abhängigkeit im Log: Ein Transkriptionsdienst, der nicht transkribieren kann, sollte sich nicht als gesund melden, und ein stilles Zurückfallen auf Whisper würde ein anderes Modell ausliefern als das konfigurierte. Beim ersten Lauf wird jedes Modell nach `./models` heruntergeladen: Whisper und, sofern aktiviert, etwa 2,4 GB für Parakeet und 400 MB für den Diarisierer.
 
 ### Web-Oberfläche
 
@@ -172,9 +200,13 @@ curl -X POST localhost:5051/api/diarize -F file=@meeting.wav
 
 Zwei Hinweise zu diesen Zahlen. Die Sprechbeiträge dürfen sich überlappen, denn jeder Sprecherkanal wird für sich bewertet, sodass zwei gleichzeitig sprechende Personen zwei Beiträge über dieselben Sekunden erzeugen. Und die Nummern sind Positionen innerhalb dieser einen Aufnahme, geordnet danach, wer zuerst gesprochen hat: Sie sind keine Identitäten, und dieselbe Person erhält bei der nächsten Anfrage eine andere Nummer. Einen Sprecher zu benennen erfordert einen Enrollment-Schritt, den dieser Dienst nicht hat. Es werden höchstens acht Sprecher unterschieden.
 
-Es stehen zwei Transkriptions-Backends zur Verfügung. **Whisper** ist der Standard und akzeptiert ein `language`. **Parakeet** (`nvidia/parakeet-tdt-0.6b-v3`) deckt 25 europäische Sprachen ab, erkennt die Sprache selbst und nimmt daher überhaupt kein `language`-Argument an, was `GET /api/models` als `accepts_language: false` meldet. Es braucht ein mit `PARAKEET=true` gebautes Image. Sie wählen es für den ganzen Server mit `STT_BACKEND=parakeet` oder laden es über `STT_MODELS` neben Whisper und wählen es pro Anfrage mit `model`. Eine Anfrage wählt immer nur unter den beim Start geladenen Modellen, und jedes geladene Modell hält seine Gewichte in jedem Worker, der Speicher ist also die Zahl der Worker mal die Summe der Pools.
+Es stehen drei Transkriptions-Backends zur Verfügung. **Whisper** ist der Standard und akzeptiert ein `language`. **Parakeet** (`nvidia/parakeet-tdt-0.6b-v3`) deckt 25 europäische Sprachen ab, erkennt die Sprache selbst und nimmt daher überhaupt kein `language`-Argument an, was `GET /api/models` als `accepts_language: false` meldet. Es braucht ein mit `PARAKEET=true` gebautes Image. Sie wählen es für den ganzen Server mit `STT_BACKEND=parakeet` oder laden es über `STT_MODELS` neben Whisper und wählen es pro Anfrage mit `model`. Eine Anfrage wählt immer nur unter den beim Start geladenen Modellen, und jedes geladene Modell hält seine Gewichte in jedem Worker, der Speicher ist also die Zahl der Worker mal die Summe der Pools - außer bei Parakeet und faster-whisper, deren Gewichte unabhängig vom Pool einmal pro Worker geladen werden.
 
-Keines der beiden Backends ist auf überlappende Sprache ausgelegt. NVIDIAs Modell für überlappende Sprache wird ausschließlich als NeMo-Checkpoint ausgeliefert, und NeMo legt eine andere PyTorch-Version fest als der CUDA-Build dieses Projekts, sodass es sich hier nicht installieren lässt.
+Parakeet dekodiert gleichzeitige Anfragen gemeinsam, wie faster-whisper: Was wartet, wenn die GPU frei wird, kommt in den nächsten Batch, und eine einzelne Anfrage wartet auf nichts. `@N` bei einem Parakeet-Eintrag gibt an, wie viele Anfragen in diesem Batch sein dürfen, nicht eine Zahl von Kopien, sodass `parakeet:nvidia/parakeet-tdt-0.6b-v3@32` eine einzige Kopie mit 2,4 GB hält. Audio, das länger als 30 s ist, wird allein dekodiert. Ein Batch, dem der GPU-Speicher ausgeht, wird bei beiden Backends in Hälften bis hinunter zu einer einzelnen Anfrage dekodiert, statt jede Anfrage darin scheitern zu lassen, und Parakeet gibt den zwischengespeicherten Speicher von PyTorch nach jedem Batch zurück, damit CTranslate2 daneben ihn nutzen kann. Jede Phrase erhält genau das, was sie allein erhält: Auf 246 LibriSpeech-Phrasen ergaben Batches von 1, 8 und 32 dieselben Tokens wie die Dekodierung vor dem Batching. Auf dem GB10 bediente ein Prozess einzeln 15 kurze Phrasen pro Sekunde und 46-54 bei 16 bis 48 gleichzeitigen Anfragen, gegenüber vorher 10 bei jeder Nebenläufigkeit.
+
+**faster-whisper** führt dieselben Whisper-Checkpoints auf CTranslate2 aus und dekodiert gleichzeitige Anfragen gemeinsam: Was wartet, wenn die GPU frei wird, kommt in den nächsten Batch, mit einem Encoder-Durchlauf und einer Beam-Suche für alle, und eine einzelne Anfrage wartet auf nichts. Laden Sie es mit `STT_MODELS=faster-whisper:large-v3@32` und wählen Sie es mit `model=faster-whisper`. Bei diesem Backend ist `@N` keine Zahl von Kopien: Die Gewichte werden einmal pro Prozess geladen, und `@N` gibt an, wie viele Anfragen gleichzeitig im Batch sein dürfen. Audio, das länger als 30 s ist, wird allein dekodiert, Fenster für Fenster. Es nimmt `language`, `prompt` und `WHISPER_BEAM_SIZE` wie Whisper, und `verbose_json` trägt dieselben Felder pro Segment, `avg_logprob` und `no_speech_prob` eingeschlossen. `FASTER_WHISPER_COMPUTE_TYPE` wählt die Genauigkeit; mit einem `int8`-Typ kann das Ergebnis einer Phrase davon abhängen, welche anderen Phrasen ihren Batch geteilt haben, weil CTranslate2 die Aktivierungen des Batches gemeinsam quantisiert, während `float16` und `float32` jeder Phrase das geben, was sie allein erhält. Es braucht ein mit `FASTER_WHISPER=true` gebautes Image. CTranslate2 liefert CUDA-Builds nur für x86_64 und CUDA 12, mit Kerneln ab sm_53; von PyPI muss das Image daher ein x86_64-Build für CUDA 12 sein (die Gruppe der Build-Argumente um `CUDA_IMAGE`); überall sonst, etwa auf einem aarch64-GB10 oder einer Maxwell-Tesla-M40, kompiliert `CTRANSLATE2=source` es im Image für die Architekturen in `CTRANSLATE2_CUDA_ARCHES` (siehe [docs/DEPLOY.md](DEPLOY.md)). Der Build verweigert ein Image, das es nicht ausführen kann. Auf dem GB10 lieferte es denselben Text wie openai-whisper, aber keinen Geschwindigkeitsgewinn, daher bleibt der GB10 bei openai-whisper. Ein Server kann einen Checkpoint nicht unter beiden Whisper-Backends laden: Beide würden unter derselben ID angeboten.
+
+Keines der drei Backends ist auf überlappende Sprache ausgelegt. NVIDIAs Modell für überlappende Sprache wird ausschließlich als NeMo-Checkpoint ausgeliefert, und NeMo legt eine andere PyTorch-Version fest als der CUDA-Build dieses Projekts, sodass es sich hier nicht installieren lässt.
 
 `POST /api/transcript` beantwortet **wer was gesagt hat**: Der Endpunkt führt Diarisierung und Transkription über demselben Audio aus und verbindet beides über die Zeit. Er benötigt eine aktivierte Diarisierung und antwortet andernfalls mit `503`. Er nimmt dieselben `model` und `language` an wie `/api/stt` und nennt in `model` das Modell, das transkribiert hat.
 
@@ -233,7 +265,7 @@ Ein Fehler ist ein einzelnes `{"type": "error", "error": "<category>", "request_
 
 Eine Phrase endet bei einer Pause von 0,6 s, an der Stelle, an der der Diarisierer einen Sprecher an einen anderen übergeben hört (mit `diarize`, da Menschen, die einander antworten, oft weniger als 0,6 s Pause lassen), oder, sobald sie länger als 15 s dauert, an ihrer leisesten Stelle und wird für sich allein mit einem Modell transkribiert, das aus demselben Pool geliehen wird wie für Uploads, sodass ein ausgelasteter Pool Live-Phrasen verzögert, statt sie scheitern zu lassen. Mit `diarize` läuft der Diarisierer in seinem Streaming-Modus und führt einen Sprecher-Cache von Abschnitt zu Abschnitt mit, sodass ein Sprecher für die ganze Sitzung dieselbe Nummer behält. Der Socket existiert, wenn der Server unter uvicorn läuft - `python3 stt_server.py`, der Docker-Standard, oder gunicorn mit `GUNICORN_WORKER_CLASS=uvicorn_worker.UvicornWorker`, das `stt_server:asgi_app` ausliefert -, und nicht unter dem Flask-Debug-Server oder den standardmäßigen Sync-Workern von gunicorn, die kein WebSocket sprechen.
 
-**Zurückgegeben wird nur gesprochener Text.** Wo keine Sprache vorkommt - ein Ton, Musik, Rauschen, ein Freizeichen, sogar digitale Stille -, antwortet Whisper mit dem Abspann der untertitelten Videos, aus denen es gelernt hat (eine russische Zeile "Untertitel von DimaTorzok", "Fortsetzung folgt...", "Danke fürs Zuschauen."), und zwar mit voller Zuversicht: Im Testkorpus lag sein eigenes `no_speech_prob` selbst bei Stille bei 0,00. Deshalb lässt jeder Endpunkt eine Sprachaktivitätserkennung, Silero VAD, über das Audio laufen und verwirft ein transkribiertes Segment, das größtenteils außerhalb erkannter Sprache liegt, sowie jedes Segment, das eine vollständige Abspannzeile aus Untertiteln ist. Bei Parakeet, dessen Segmente einzelne Wörter sind, bleibt ein Wort erhalten, das erkannte Sprache überlappt oder höchstens 0,3 s davon entfernt liegt. Auf einem Korpus aus neun Aufnahmen ohne Sprache entfernte das jede solche Zeile, während jede Phrase der Sprachaufnahmen erhalten blieb. Eine Aufnahme, in der nichts gesprochen wird, ergibt jetzt leeren Text. Im Live-Stream wird eine Phrase ohne erkannte Sprache gar nicht erst an das Modell geschickt. Die Erkennung läuft auf der CPU und kostet etwa eine Sekunde pro drei Minuten Audio. `SPEECH_GATE=false` stellt das alte Verhalten wieder her.
+**Zurückgegeben wird nur gesprochener Text.** Wo keine Sprache vorkommt - ein Ton, Musik, Rauschen, ein Freizeichen, sogar digitale Stille -, antwortet Whisper mit dem Abspann der untertitelten Videos, aus denen es gelernt hat (eine russische Zeile "Untertitel von DimaTorzok", "Fortsetzung folgt...", "Danke fürs Zuschauen."), und zwar mit voller Zuversicht: Im Testkorpus lag sein eigenes `no_speech_prob` selbst bei Stille bei 0,00. Deshalb lässt jeder Endpunkt eine Sprachaktivitätserkennung, Silero VAD, über das Audio laufen und verwirft ein transkribiertes Segment, das größtenteils außerhalb erkannter Sprache liegt, sowie jedes Segment, das eine vollständige Abspannzeile aus Untertiteln ist. Bei Parakeet, dessen Segmente einzelne Wörter sind, bleibt ein Wort erhalten, das erkannte Sprache überlappt oder höchstens 0,3 s davon entfernt liegt. Auf einem Korpus aus neun Aufnahmen ohne Sprache entfernte das jede solche Zeile, während jede Phrase der Sprachaufnahmen erhalten blieb. Eine Aufnahme, in der nichts gesprochen wird, ergibt jetzt leeren Text. Im Live-Stream wird eine Phrase ohne erkannte Sprache gar nicht erst an das Modell geschickt. Die Erkennung läuft auf der CPU und kostet etwa eine Sekunde pro drei Minuten Audio. Gleichzeitige Anfragen warten dort nicht aufeinander: Jede leiht sich eine eigene Instanz, bis zu einer pro CPU, auf der der Prozess laufen darf, mit jeweils etwa 9 MB. `SPEECH_GATE=false` stellt das alte Verhalten wieder her.
 
 Uploads sind auf `MAX_CONTENT_LENGTH_MB` begrenzt (10 MB beim reinen Server, 100 MB im Docker-Setup); ein größerer Body gibt `413` zurück.
 
@@ -414,7 +446,7 @@ make lint           # pre-commit (black + ruff)
 make typecheck      # mypy
 ```
 
-So gestartet, lauscht der Server nur auf `127.0.0.1`. Setze `STT_HOST=0.0.0.0`, damit er Verbindungen von anderen Hosts annimmt, und dazu `STT_TOKENS`; die Docker-Images lauschen immer auf allen Schnittstellen.
+So gestartet, lauscht der Server nur auf `127.0.0.1`. Setzen Sie `STT_HOST=0.0.0.0`, damit er Verbindungen von anderen Hosts annimmt, und dazu `STT_TOKENS`; die Docker-Images lauschen immer auf allen Schnittstellen.
 
 Die Testsuite ersetzt die Modell-Backends durch Stubs und läuft daher in Sekunden, ohne ein Modell herunterzuladen oder eine GPU zu benötigen. Sie deckt die HTTP-Routen und Fehlerkategorien ab, die Modellauswahl und die Registry, die Sprachauflösung, den Live-Stream und sein Schneiden in Phrasen, Langzeit-Jobs, URL-Quellen, die Sprecherzuordnung, das Speech Gate, die Batching-Engine und die OpenAI-kompatible Route. Nicht abdecken kann sie die Modelle selbst (das Dekodieren auf einer GPU); das wird auf einem GPU-Host geprüft.
 
