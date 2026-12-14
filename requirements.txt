@@ -17,7 +17,7 @@ flask-cors>=4.0.0
 werkzeug>=3.1.9
 
 # ASGI server
-uvicorn[standard]>=0.55.0
+uvicorn[standard]>=0.56.0
 gunicorn>=27.0.1
 
 # Audio processing
