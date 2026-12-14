@@ -1,4 +1,4 @@
-## speech-to-text: セルフホスト型 Whisper 文字起こしサーバー
+## speech-to-text: Whisper、faster-whisper、Parakeet 対応のセルフホスト型文字起こしサーバー
 
 [![CI](https://github.com/wachawo/speech-to-text/actions/workflows/ci.yml/badge.svg)](https://github.com/wachawo/speech-to-text/actions/workflows/ci.yml)
 [![License](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/wachawo/speech-to-text/blob/main/LICENSE)
@@ -6,12 +6,14 @@
 
 [English](https://github.com/wachawo/speech-to-text/blob/main/README.md) | [Español](https://github.com/wachawo/speech-to-text/blob/main/docs/README_ES.md) | [Português](https://github.com/wachawo/speech-to-text/blob/main/docs/README_PT.md) | [Français](https://github.com/wachawo/speech-to-text/blob/main/docs/README_FR.md) | [Deutsch](https://github.com/wachawo/speech-to-text/blob/main/docs/README_DE.md) | [Italiano](https://github.com/wachawo/speech-to-text/blob/main/docs/README_IT.md) | [Русский](https://github.com/wachawo/speech-to-text/blob/main/docs/README_RU.md) | [中文](https://github.com/wachawo/speech-to-text/blob/main/docs/README_ZH.md) | **[日本語](https://github.com/wachawo/speech-to-text/blob/main/docs/README_JA.md)** | [हिन्दी](https://github.com/wachawo/speech-to-text/blob/main/docs/README_HI.md) | [한국어](https://github.com/wachawo/speech-to-text/blob/main/docs/README_KR.md)
 
-`speech-to-text` は [openai-whisper](https://github.com/openai/whisper) を使って音声をテキストに変換し、自分で運用できる小さな HTTP サービスとしてラップしたものです。音声ファイルを送ると、文字起こし結果が返ってきます。外部 API もなく、分単位の課金もなく、音声があなたのマシンの外に出ることもありません。
+`speech-to-text` は [openai-whisper](https://github.com/openai/whisper)、[faster-whisper](https://github.com/SYSTRAN/faster-whisper) または [NVIDIA Parakeet](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3) を使って音声をテキストに変換し、自分で運用できる小さな HTTP サービスとしてラップしたものです。音声ファイルを送ると、文字起こし結果が返ってきます。外部 API もなく、分単位の課金もなく、音声があなたのマシンの外に出ることもありません。
 
 このプロジェクトは、ローカルでの利用、バッチ文字起こし、ネットワーク上で自前の STT サーバーを動かす用途に適しています。
 
-* **すぐに使える HTTP サーバー。** uvicorn で動作する Flask が起動時に Whisper を読み込み、ローカルネットワーク上の他のマシンからのリクエストに応答します。
-* **並行処理でも安全。** サーバーは事前に読み込んだ Whisper インスタンスのプールを保持するため、モデルを再読み込みすることなく複数のリクエストを並列で文字起こしできます。
+* **すぐに使える HTTP サーバー。** uvicorn で動作する Flask が起動時にモデルを読み込み、Docker ではローカルネットワーク上の他のマシンからのリクエストに応答します。
+* **3 つのバックエンド、複数モデルの同時利用。** openai-whisper、faster-whisper（CTranslate2）、NVIDIA Parakeet。複数を並べて読み込み、リクエストごとにどれかを選べます。
+* **並行処理でも安全。** 各モデルは事前に専用のプールへ読み込まれるため、モデルを再読み込みすることなく複数のリクエストを並列で文字起こしできます。faster-whisper と Parakeet は同時に届いたリクエストを 1 つのバッチにまとめてデコードします。
+* **OpenAI 互換 API。** `POST /v1/audio/transcriptions` は、このサーバーを指す任意の OpenAI SDK で動作します。
 * **CPU でも GPU でも、同じコード。** バックエンドは環境変数と、どの Docker イメージをビルドするかによって選択されます。CUDA カードがあれば推論が高速になりますが、すべて CPU 上でも動作します。
 * **CLI クライアント同梱。** `stt_client.py` はローカルファイルをサーバーに POST し、結果を表示します。
 * **リアルタイム文字起こし。** WebSocket で音声をストリーミングすると、話すそばからフレーズごとに結果が返ってきます。ダイアライゼーションが有効なら、各フレーズに話者も割り当てられます。
@@ -31,6 +33,8 @@ Whisper にはいくつかのモデルサイズがあります。大きいモデ
 | `large`    | 1550M      | ~10 GB  | 多言語           | 最高品質、GPU が必要                             |
 
 英語専用のバリアント（`tiny.en`、`base.en`、`small.en`、`medium.en`）は、英語音声でわずかに精度が高くなります。デフォルトは `turbo` で、GPU 上での英語処理に最適な万能の選択肢です。
+
+faster-whisper（`STT_BACKEND=faster-whisper`）は同じ Whisper チェックポイントを CTranslate2 上で実行し、同時に届いたリクエストを 1 つのバッチにまとめてデコードします。`FASTER_WHISPER=true` でビルドしたイメージが必要です。x86_64 では CUDA 12 ビルドで、それ以外の環境では `CTRANSLATE2=source` でビルドします。
 
 #### 複数のモデル
 

@@ -1,4 +1,4 @@
-## speech-to-text: 自托管的 Whisper 转录服务器
+## speech-to-text: 支持 Whisper、faster-whisper 和 Parakeet 的自托管转录服务器
 
 [![CI](https://github.com/wachawo/speech-to-text/actions/workflows/ci.yml/badge.svg)](https://github.com/wachawo/speech-to-text/actions/workflows/ci.yml)
 [![License](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/wachawo/speech-to-text/blob/main/LICENSE)
@@ -6,12 +6,14 @@
 
 [English](https://github.com/wachawo/speech-to-text/blob/main/README.md) | [Español](https://github.com/wachawo/speech-to-text/blob/main/docs/README_ES.md) | [Português](https://github.com/wachawo/speech-to-text/blob/main/docs/README_PT.md) | [Français](https://github.com/wachawo/speech-to-text/blob/main/docs/README_FR.md) | [Deutsch](https://github.com/wachawo/speech-to-text/blob/main/docs/README_DE.md) | [Italiano](https://github.com/wachawo/speech-to-text/blob/main/docs/README_IT.md) | [Русский](https://github.com/wachawo/speech-to-text/blob/main/docs/README_RU.md) | **[中文](https://github.com/wachawo/speech-to-text/blob/main/docs/README_ZH.md)** | [日本語](https://github.com/wachawo/speech-to-text/blob/main/docs/README_JA.md) | [हिन्दी](https://github.com/wachawo/speech-to-text/blob/main/docs/README_HI.md) | [한국어](https://github.com/wachawo/speech-to-text/blob/main/docs/README_KR.md)
 
-`speech-to-text` 使用 [openai-whisper](https://github.com/openai/whisper) 将音频转换为文本，并封装在一个由你自己运行的小型 HTTP 服务中。你发送一个音频文件，就能得到转录结果。没有外部 API，没有按分钟计费，你的音频也绝不会离开你的机器。
+`speech-to-text` 使用 [openai-whisper](https://github.com/openai/whisper)、[faster-whisper](https://github.com/SYSTRAN/faster-whisper) 或 [NVIDIA Parakeet](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3) 将音频转换为文本，并封装在一个由你自己运行的小型 HTTP 服务中。你发送一个音频文件，就能得到转录结果。没有外部 API，没有按分钟计费，你的音频也绝不会离开你的机器。
 
 本项目适用于本地使用、批量转录，以及在网络上运行你自己的 STT 服务器。
 
-* **开箱即用的 HTTP 服务器。** 由 uvicorn 提供服务的 Flask 在启动时加载 Whisper，并响应本地网络中其他机器的请求。
-* **并发安全。** 服务器维护一个预加载的 Whisper 实例池，因此可以并行转录多个请求而无需重新加载模型。
+* **开箱即用的 HTTP 服务器。** 由 uvicorn 提供服务的 Flask 在启动时加载其模型，并在 Docker 中响应本地网络中其他机器的请求。
+* **三种后端，可同时加载多个模型。** openai-whisper、faster-whisper（CTranslate2）和 NVIDIA Parakeet。可以并排加载多个模型，让每个请求选择其中一个。
+* **并发安全。** 每个模型都预加载到自己的池中，因此可以并行转录多个请求而无需重新加载模型；faster-whisper 和 Parakeet 会把并发请求合并到一个批次中一起解码。
+* **OpenAI 兼容 API。** `POST /v1/audio/transcriptions` 可与任何指向该服务器的 OpenAI SDK 配合使用。
 * **CPU 或 GPU，代码相同。** 后端由环境以及你构建的 Docker 镜像决定。CUDA 显卡能加速推理，但一切也都能在 CPU 上运行。
 * **附带命令行客户端。** `stt_client.py` 将本地文件提交到服务器并打印结果。
 * **实时转录。** 通过 WebSocket 流式发送音频，边说边逐句取回转录结果；启用说话人分离时，每个语句都会归属到一个说话人。
@@ -31,6 +33,8 @@ Whisper 提供多种模型尺寸。更大的模型更准确但更慢；更小的
 | `large`    | 1550M      | ~10 GB  | 多语言          | 最佳质量，需要 GPU                            |
 
 仅英语的变体（`tiny.en`、`base.en`、`small.en`、`medium.en`）在英语音频上略微更准确。默认值是 `turbo`，它是 GPU 上英语转录的最佳综合选择。
+
+faster-whisper（`STT_BACKEND=faster-whisper`）在 CTranslate2 上运行同样的 Whisper 检查点，并把并发请求合并到一个批次中一起解码。它需要用 `FASTER_WHISPER=true` 构建的镜像：在 x86_64 上使用 CUDA 12 构建，在其他平台上则使用 `CTRANSLATE2=source`。
 
 #### 多个模型
 

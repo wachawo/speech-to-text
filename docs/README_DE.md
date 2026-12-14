@@ -1,4 +1,4 @@
-## speech-to-text: ein selbst gehosteter Whisper-Transkriptionsserver
+## speech-to-text: ein selbst gehosteter Transkriptionsserver für Whisper, faster-whisper und Parakeet
 
 [![CI](https://github.com/wachawo/speech-to-text/actions/workflows/ci.yml/badge.svg)](https://github.com/wachawo/speech-to-text/actions/workflows/ci.yml)
 [![License](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/wachawo/speech-to-text/blob/main/LICENSE)
@@ -6,12 +6,14 @@
 
 [English](https://github.com/wachawo/speech-to-text/blob/main/README.md) | [Español](https://github.com/wachawo/speech-to-text/blob/main/docs/README_ES.md) | [Português](https://github.com/wachawo/speech-to-text/blob/main/docs/README_PT.md) | [Français](https://github.com/wachawo/speech-to-text/blob/main/docs/README_FR.md) | **[Deutsch](https://github.com/wachawo/speech-to-text/blob/main/docs/README_DE.md)** | [Italiano](https://github.com/wachawo/speech-to-text/blob/main/docs/README_IT.md) | [Русский](https://github.com/wachawo/speech-to-text/blob/main/docs/README_RU.md) | [中文](https://github.com/wachawo/speech-to-text/blob/main/docs/README_ZH.md) | [日本語](https://github.com/wachawo/speech-to-text/blob/main/docs/README_JA.md) | [हिन्दी](https://github.com/wachawo/speech-to-text/blob/main/docs/README_HI.md) | [한국어](https://github.com/wachawo/speech-to-text/blob/main/docs/README_KR.md)
 
-`speech-to-text` wandelt Audio mit [openai-whisper](https://github.com/openai/whisper) in Text um, eingebettet in einen kleinen HTTP-Dienst, den Sie selbst betreiben. Sie senden eine Audiodatei und erhalten die Transkription zurück. Keine externe API, keine Abrechnung pro Minute, und Ihre Audiodaten verlassen niemals Ihre Maschine.
+`speech-to-text` wandelt Audio mit [openai-whisper](https://github.com/openai/whisper), [faster-whisper](https://github.com/SYSTRAN/faster-whisper) oder [NVIDIA Parakeet](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3) in Text um, eingebettet in einen kleinen HTTP-Dienst, den Sie selbst betreiben. Sie senden eine Audiodatei und erhalten die Transkription zurück. Keine externe API, keine Abrechnung pro Minute, und Ihre Audiodaten verlassen niemals Ihre Maschine.
 
 Das Projekt eignet sich für die lokale Nutzung, für die Stapeltranskription und für den Betrieb eines eigenen STT-Servers im Netzwerk.
 
-* **Ein einsatzbereiter HTTP-Server.** Flask, ausgeliefert über uvicorn, lädt Whisper beim Start und beantwortet Anfragen von anderen Maschinen in Ihrem lokalen Netzwerk.
-* **Sicher bei Nebenläufigkeit.** Der Server hält einen Pool vorab geladener Whisper-Instanzen bereit, sodass mehrere Anfragen parallel transkribiert werden, ohne das Modell neu zu laden.
+* **Ein einsatzbereiter HTTP-Server.** Flask, ausgeliefert über uvicorn, lädt seine Modelle beim Start und beantwortet unter Docker Anfragen von anderen Maschinen in Ihrem lokalen Netzwerk.
+* **Drei Backends, mehrere Modelle gleichzeitig.** openai-whisper, faster-whisper (CTranslate2) und NVIDIA Parakeet. Laden Sie mehrere nebeneinander und lassen Sie jede Anfrage eines davon wählen.
+* **Sicher bei Nebenläufigkeit.** Jedes Modell wird vorab in einen eigenen Pool geladen, sodass mehrere Anfragen parallel transkribiert werden, ohne es neu zu laden; faster-whisper und Parakeet dekodieren gleichzeitige Anfragen gemeinsam in einem Batch.
+* **OpenAI-kompatible API.** `POST /v1/audio/transcriptions` funktioniert mit jedem OpenAI-SDK, das auf den Server zeigt.
 * **CPU oder GPU, derselbe Code.** Das Backend wird über die Umgebung und über das gebaute Docker-Image ausgewählt. Eine CUDA-Karte beschleunigt die Inferenz, aber alles läuft auch auf der CPU.
 * **Ein CLI-Client ist enthalten.** `stt_client.py` sendet lokale Dateien an den Server und gibt das Ergebnis aus.
 * **Live-Transkription.** Streamen Sie Audio über einen WebSocket und erhalten Sie jede Phrase zurück, während sie gesprochen wird, bei aktivierter Diarisierung einem Sprecher zugeordnet.
@@ -31,6 +33,8 @@ Whisper liefert mehrere Modellgrößen. Größere Modelle sind genauer und langs
 | `large`    | 1550M      | ~10 GB  | mehrsprachig    | beste Qualität, benötigt eine GPU             |
 
 Die rein englischen Varianten (`tiny.en`, `base.en`, `small.en`, `medium.en`) sind bei englischem Audio etwas genauer. Der Standard ist `turbo`, die beste Allround-Wahl für Englisch auf einer GPU.
+
+faster-whisper (`STT_BACKEND=faster-whisper`) führt dieselben Whisper-Checkpoints auf CTranslate2 aus und dekodiert gleichzeitige Anfragen gemeinsam in einem Batch. Es braucht ein mit `FASTER_WHISPER=true` gebautes Image: auf x86_64 mit einem Build für CUDA 12 oder überall sonst mit `CTRANSLATE2=source`.
 
 #### Mehrere Modelle
 

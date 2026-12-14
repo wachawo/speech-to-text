@@ -20,6 +20,9 @@
   `STT_HOST` as well, where `gu.py` had `0.0.0.0` written in. Containers are
   unchanged: both images set `STT_HOST=0.0.0.0`, and so do both compose files. Set `STT_HOST=0.0.0.0`
   to keep the old behaviour, and `STT_TOKENS` with it.
+- **The package and README describe all three backends.** The PyPI description, keywords and
+  the README introduction named only Whisper; they now name faster-whisper and NVIDIA Parakeet
+  as well, and the README's Models section describes faster-whisper.
 
 #### Security
 - **`STT_DEBUG=true` no longer starts the Werkzeug debugger.** The server's own error
